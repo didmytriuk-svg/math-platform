@@ -11,9 +11,11 @@ export default function NewMaterialPage() {
   const supabase = createClient();
 
   const [taxonomy, setTaxonomy] = useState<{
+    subjects: any[];
     grades: any[];
     materialTypes: any[];
   }>({
+    subjects: [],
     grades: [],
     materialTypes: [],
   });
@@ -27,6 +29,7 @@ export default function NewMaterialPage() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [content, setContent] = useState('');
+  const [selectedSubject, setSelectedSubject] = useState('');
   const [selectedGrade, setSelectedGrade] = useState('');
   const [selectedType, setSelectedType] = useState('');
   const [externalUrl, setExternalUrl] = useState('');
@@ -40,16 +43,43 @@ export default function NewMaterialPage() {
     async function loadTaxonomy() {
       try {
         setIsLoading(true);
-        const [gRes, tRes] = await Promise.all([
-          supabase.from('grades').select('*').order('order'),
-          supabase.from('material_types').select('*'),
+
+        // Завантажуємо окремо, щоб одна таблиця не блокувала інші
+        const subjectsQuery = supabase.from('subjects').select('*');
+        const gradesQuery = supabase.from('grades').select('*').order('order');
+        const typesQuery = supabase.from('material_types').select('*');
+
+        const [sRes, gRes, tRes] = await Promise.all([
+          subjectsQuery,
+          gradesQuery,
+          typesQuery,
         ]);
 
+        if (sRes.error) console.error('Помилка завантаження предметів:', sRes.error);
+        if (gRes.error) console.error('Помилка завантаження класів:', gRes.error);
+        if (tRes.error) console.error('Помилка завантаження типів:', tRes.error);
+
+        let subjectsList = sRes.data || [];
+
+        // Fallback: якщо таблиця subjects порожня або заблокована RLS, використовуємо базові предмети
+        if (subjectsList.length === 0) {
+          subjectsList = [
+            { id: 'math', name: 'Математика', slug: 'mathematics' },
+            { id: 'physics', name: 'Фізика', slug: 'physics' },
+          ];
+        }
+
         setTaxonomy({
+          subjects: subjectsList,
           grades: gRes.data || [],
           materialTypes: tRes.data || [],
         });
+
+        if (subjectsList.length > 0) {
+          setSelectedSubject(subjectsList[0].id);
+        }
       } catch (err: any) {
+        console.error('Помилка довідників:', err);
         setErrorMsg('Помилка завантаження довідників.');
       } finally {
         setIsLoading(false);
@@ -58,6 +88,31 @@ export default function NewMaterialPage() {
 
     loadTaxonomy();
   }, [supabase]);
+
+  // Перевіряємо, чи обрано фізику
+  const currentSubject = taxonomy.subjects.find((s) => s.id === selectedSubject);
+  const isPhysics = currentSubject?.name?.toLowerCase().includes('фізик') || currentSubject?.slug === 'physics';
+
+  // Фільтруємо класи: для фізики лише 7-11 класи
+  const availableGrades = isPhysics
+    ? taxonomy.grades.filter((g) => {
+        const gradeText = g.name || '';
+        return !gradeText.includes('5') && !gradeText.includes('6');
+      })
+    : taxonomy.grades;
+
+  const handleSubjectChange = (newSubjectId: string) => {
+    setSelectedSubject(newSubjectId);
+    const chosenSub = taxonomy.subjects.find((s) => s.id === newSubjectId);
+    const chosenIsPhysics = chosenSub?.name?.toLowerCase().includes('фізик') || chosenSub?.slug === 'physics';
+    
+    if (chosenIsPhysics && selectedGrade) {
+      const activeGradeObj = taxonomy.grades.find((g) => g.id === selectedGrade);
+      if (activeGradeObj && (activeGradeObj.name?.includes('5') || activeGradeObj.name?.includes('6'))) {
+        setSelectedGrade('');
+      }
+    }
+  };
 
   const handleNewFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
@@ -91,27 +146,33 @@ export default function NewMaterialPage() {
     setIsSubmitting(true);
 
     try {
-      // 1. Створюємо запис матеріалу в таблиці materials (без розділів і тем)
+      // Підготовка payload для матеріалу
+      const payload: any = {
+        title: title.trim(),
+        description: description.trim() || null,
+        content: content.trim() || null,
+        grade_id: selectedGrade,
+        material_type_id: selectedType,
+        external_url: externalUrl.trim() || null,
+        is_interactive: isInteractive,
+        is_premium: isPremium,
+        is_published: true,
+      };
+
+      // Якщо selectedSubject є валідним UUID з бази, додаємо його
+      if (selectedSubject && selectedSubject !== 'math' && selectedSubject !== 'physics') {
+        payload.subject_id = selectedSubject;
+      }
+
       const { data: materialData, error: materialError } = await supabase
         .from('materials')
-        .insert({
-          title: title.trim(),
-          description: description.trim() || null,
-          content: content.trim() || null,
-          grade_id: selectedGrade,
-          material_type_id: selectedType,
-          external_url: externalUrl.trim() || null,
-          is_interactive: isInteractive,
-          is_premium: isPremium,
-          is_published: true,
-        })
+        .insert(payload)
         .select()
         .single();
 
       if (materialError) throw materialError;
       const newMaterialId = materialData.id;
 
-      // 2. Завантажуємо прикріплені файли у сховище та таблицю material_files
       if (newFiles.length > 0) {
         for (const file of newFiles) {
           const fileExt = file.name.split('.').pop();
@@ -245,9 +306,27 @@ export default function NewMaterialPage() {
               />
             </div>
 
-            {/* Сітка таксономії (без розділів і тем) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="sm:col-span-2">
+            {/* Сітка таксономії: Предмет, Клас, Тип */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block font-display font-bold text-xs text-[#0D1117] uppercase tracking-wider mb-2">
+                  Предмет *
+                </label>
+                <select
+                  value={selectedSubject}
+                  onChange={(e) => handleSubjectChange(e.target.value)}
+                  className="w-full text-sm bg-[#F7F9FD] border border-[#E2E8F4] text-[#0D1117] rounded-xl px-4 py-3 outline-none focus:border-[#1E56FF] cursor-pointer font-medium"
+                  required
+                >
+                  {taxonomy.subjects.map((sub) => (
+                    <option key={sub.id} value={sub.id}>
+                      {sub.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
                 <label className="block font-display font-bold text-xs text-[#0D1117] uppercase tracking-wider mb-2">
                   Клас *
                 </label>
@@ -258,7 +337,7 @@ export default function NewMaterialPage() {
                   required
                 >
                   <option value="">-- Оберіть клас --</option>
-                  {taxonomy.grades.map((grade) => (
+                  {availableGrades.map((grade) => (
                     <option key={grade.id} value={grade.id}>
                       {grade.name}
                     </option>
@@ -266,7 +345,7 @@ export default function NewMaterialPage() {
                 </select>
               </div>
 
-              <div className="sm:col-span-2">
+              <div>
                 <label className="block font-display font-bold text-xs text-[#0D1117] uppercase tracking-wider mb-2">
                   Тип матеріалу *
                 </label>
@@ -330,7 +409,7 @@ export default function NewMaterialPage() {
 
             <div>
               <label className="block font-display font-bold text-xs text-[#0D1117] uppercase tracking-wider mb-2">
-                Посилання на онлайн-вправу (LearningApps, Wordwall тощо)
+                Посилання на онлайн-вправу / симуляцію (PhET, LearningApps, Wordwall тощо)
               </label>
               <input
                 type="url"
@@ -352,7 +431,7 @@ export default function NewMaterialPage() {
                   className="w-4 h-4 rounded border-[#E2E8F4] text-[#1E56FF] cursor-pointer"
                 />
                 <label htmlFor="interactive-check" className="text-xs font-semibold text-[#0D1117] cursor-pointer">
-                  Це інтерактивний веб-матеріал
+                  Це інтерактивний веб-матеріал (гра або віртуальна симуляція)
                 </label>
               </div>
 

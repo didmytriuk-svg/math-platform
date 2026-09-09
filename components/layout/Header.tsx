@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import Image from 'next/image';
-import { Sparkles, ArrowRight, LogOut, LayoutDashboard, BookOpen } from 'lucide-react';
+import { Sparkles, ArrowRight, LogOut, LayoutDashboard, BookOpen, Atom } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
 
 export function Header() {
@@ -27,7 +27,7 @@ export function Header() {
               VOLYA<span className="text-[#1E56FF]">.ACADEMY</span>
             </span>
             <span className="text-[10px] font-mono-math font-bold tracking-wider text-[#5E687E] uppercase block mt-0.5">
-              Математика 5–11
+              Математика та фізика
             </span>
           </div>
         </Link>
@@ -39,6 +39,18 @@ export function Header() {
             className="text-xs sm:text-sm font-display font-bold text-[#5E687E] hover:text-[#1E56FF] transition-colors px-2 sm:px-3 py-2 rounded-xl"
           >
             Каталог
+          </Link>
+
+          {/* Новий розділ: Інтерактивна фізика */}
+          <Link
+            href="/physics-interactive"
+            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-display font-bold text-[#5E687E] hover:text-[#1E56FF] hover:bg-[#F4F7FB] transition-all px-2.5 sm:px-3 py-2 rounded-xl"
+          >
+            <Atom className="w-4 h-4 text-[#1E56FF]" />
+            <span>Інтерактивна фізика</span>
+            <span className="hidden md:inline-flex text-[10px] font-mono-math font-semibold bg-[#EFF4FF] text-[#1E56FF] px-1.5 py-0.5 rounded-md border border-[#D5E2FF]">
+              7–11
+            </span>
           </Link>
 
           <Link
