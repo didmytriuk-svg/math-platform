@@ -39,6 +39,7 @@ interface TopicGroup {
   grade_name: string;
   description: string;
   order: number;
+  allSearchText: string;
   materials: {
     theory: any[];
     presentation: any[];
@@ -137,20 +138,15 @@ export default function StudentDashboardPage() {
   const [grades, setGrades] = useState<any[]>([]);
   const [topicsList, setTopicsList] = useState<TopicGroup[]>([]);
 
-  // Фільтри учня (пошук та клас)
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGrade, setSelectedGrade] = useState('');
 
-  // Стан прогресу
   const [progressMap, setProgressMap] = useState<Record<string, StudyStatus>>({});
-  // Відкрита тема
   const [expandedTopicId, setExpandedTopicId] = useState<string | null>(null);
 
-  // Стан розгортання блоків формул та ресурсів
   const [isFormulasSectionOpen, setIsFormulasSectionOpen] = useState(false);
   const [isResourcesSectionOpen, setIsResourcesSectionOpen] = useState(false);
 
-  // Модальне вікно формул
   const [isFormulasModalOpen, setIsFormulasModalOpen] = useState(false);
   const [activeFormulaCategory, setActiveFormulaCategory] = useState<string>('Скорочене множення');
 
@@ -161,7 +157,7 @@ export default function StudentDashboardPage() {
         setProgressMap(JSON.parse(savedProgress));
       }
     } catch (e) {
-      console.error('Не вдалося зчитати прогрес з localStorage', e);
+      console.error('Помилка читання прогресу', e);
     }
   }, []);
 
@@ -172,7 +168,7 @@ export default function StudentDashboardPage() {
     try {
       localStorage.setItem('math_hub_student_progress', JSON.stringify(updated));
     } catch (err) {
-      console.error('Не вдалося зберегти прогрес', err);
+      console.error('Помилка збереження прогресу', err);
     }
   };
 
@@ -190,12 +186,11 @@ export default function StudentDashboardPage() {
             .maybeSingle();
 
           setProfile(prof || { full_name: 'Учень' });
-          if (prof?.grade_id) setSelectedGrade(prof.grade_id);
         } else {
           const rawLocalSession = typeof window !== 'undefined' ? localStorage.getItem('math_hub_student_session') : null;
           if (rawLocalSession) {
             const parsed = JSON.parse(rawLocalSession);
-            setProfile({ full_name: parsed.email.split('@')[0] || 'Учень' });
+            setProfile({ full_name: parsed.email?.split('@')[0] || 'Учень' });
           } else {
             router.push('/student/login');
             return;
@@ -203,7 +198,7 @@ export default function StudentDashboardPage() {
         }
 
         const [mRes, gRes, tRes] = await Promise.all([
-          supabase.from('materials').select('*').eq('is_published', true),
+          supabase.from('materials').select('*').order('created_at', { ascending: true }),
           supabase.from('grades').select('*'),
           supabase.from('material_types').select('*'),
         ]);
@@ -236,15 +231,16 @@ export default function StudentDashboardPage() {
           });
 
         const normalizeTopicName = (rawTitle: string): string => {
-          return rawTitle
+          const cleaned = rawTitle
             .replace(/^(Конспект|Презентація|Гра|Самостійна робота|Контрольна робота|Тест|Тести до уроку|Домашнє завдання)[\.\:\s\-]+/gi, '')
             .trim();
+          return cleaned || rawTitle.trim();
         };
 
         const groupsMap = new Map<string, TopicGroup>();
 
         enrichedMaterials.forEach((m: any) => {
-          const cleanTopicTitle = m.topic_title || normalizeTopicName(m.title) || 'Тема уроку';
+          const cleanTopicTitle = m.topic_title?.trim() || normalizeTopicName(m.title) || 'Тема уроку';
           const topicKey = `${m.grade_id || 'no-grade'}_${cleanTopicTitle.toLowerCase()}`;
 
           if (!groupsMap.has(topicKey)) {
@@ -255,6 +251,7 @@ export default function StudentDashboardPage() {
               grade_name: m.grade_name,
               description: m.description || '',
               order: new Date(m.created_at || 0).getTime(),
+              allSearchText: `${cleanTopicTitle} ${m.grade_name} ${m.description || ''}`,
               materials: {
                 theory: [],
                 presentation: [],
@@ -268,12 +265,15 @@ export default function StudentDashboardPage() {
           const group = groupsMap.get(topicKey)!;
           const typeSlug = (m.type_info?.slug || '').toLowerCase();
           const typeName = (m.type_info?.name || m.title || '').toLowerCase();
+          const matTitle = (m.title || '').toLowerCase();
 
-          if (typeSlug === 'notes' || typeName.includes('конспект') || typeName.includes('теорія')) {
+          group.allSearchText += ` ${m.title} ${typeName} ${typeSlug} ${m.description || ''}`;
+
+          if (typeSlug === 'notes' || typeName.includes('конспект') || typeName.includes('теорія') || matTitle.startsWith('конспект')) {
             group.materials.theory.push(m);
-          } else if (typeSlug === 'presentation' || typeName.includes('презентація')) {
+          } else if (typeSlug === 'presentation' || typeName.includes('презентація') || matTitle.startsWith('презентація')) {
             group.materials.presentation.push(m);
-          } else if (typeSlug === 'game' || typeName.includes('гра') || typeName.includes('тренажер')) {
+          } else if (typeSlug === 'game' || typeName.includes('гра') || typeName.includes('тренажер') || matTitle.startsWith('гра')) {
             group.materials.practice.push(m);
           } else if (
             typeSlug === 'test' || 
@@ -282,7 +282,10 @@ export default function StudentDashboardPage() {
             typeSlug === 'homework' || 
             typeName.includes('самостійна') || 
             typeName.includes('контрольна') || 
-            typeName.includes('тест')
+            typeName.includes('тест') ||
+            matTitle.includes('самостійна') ||
+            matTitle.includes('контрольна') ||
+            matTitle.includes('тест')
           ) {
             group.materials.assessment.push(m);
           } else {
@@ -316,24 +319,27 @@ export default function StudentDashboardPage() {
   };
 
   const filteredTopics = useMemo(() => {
-    return topicsList.filter((topic) => {
-      const matchesQuery = searchQuery.trim()
-        ? topic.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          topic.description.toLowerCase().includes(searchQuery.toLowerCase())
-        : true;
+    const queryWords = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
 
+    return topicsList.filter((topic) => {
       const matchesGrade = selectedGrade ? topic.grade_id === selectedGrade : true;
 
-      return matchesQuery && matchesGrade;
+      let matchesQuery = true;
+      if (queryWords.length > 0) {
+        const textToSearch = topic.allSearchText.toLowerCase();
+        matchesQuery = queryWords.every((word) => textToSearch.includes(word));
+      }
+
+      return matchesGrade && matchesQuery;
     });
   }, [topicsList, searchQuery, selectedGrade]);
 
   const resetFilters = () => {
     setSearchQuery('');
-    setSelectedGrade(profile?.grade_id || '');
+    setSelectedGrade('');
   };
 
-  const hasActiveFilters = searchQuery || (selectedGrade !== (profile?.grade_id || ''));
+  const hasActiveFilters = searchQuery || selectedGrade !== '';
 
   if (loading) {
     return (
@@ -350,7 +356,6 @@ export default function StudentDashboardPage() {
     <div className="min-h-screen bg-volya-grid py-8 sm:py-12">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
         
-        {/* Шапка профілю учня */}
         <div className="bg-white border border-[#E2E8F4] rounded-3xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6 shadow-xs">
           <div className="flex items-center gap-4">
             <div className="w-14 h-14 rounded-2xl bg-[#EFF4FF] border border-[#D5E2FF] flex items-center justify-center text-[#1E56FF] shrink-0">
@@ -366,7 +371,7 @@ export default function StudentDashboardPage() {
                 </span>
               </div>
               <p className="text-xs font-mono-math text-[#5E687E] mt-1">
-                Твій особистий простір: формули, інтерактивні інструменти та теми уроків по кроках.
+                Усі теми та матеріали 5–11 класів повністю відкриті для навчання.
               </p>
             </div>
           </div>
@@ -381,10 +386,7 @@ export default function StudentDashboardPage() {
           </button>
         </div>
 
-        {/* РОЗГОРТАЛЬНІ БЛОКИ: ФОРМУЛИ ТА КОРИСНІ РЕСУРСИ */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          
-          {/* БЛОК 1: ВСІ ФОРМУЛИ ЗА ТЕМАМИ */}
           <div className="bg-white border border-[#E2E8F4] rounded-3xl p-5 shadow-xs transition-all duration-200">
             <div 
               onClick={() => setIsFormulasSectionOpen(!isFormulasSectionOpen)}
@@ -454,7 +456,6 @@ export default function StudentDashboardPage() {
             )}
           </div>
 
-          {/* БЛОК 2: КОРИСНІ РЕСУРСИ */}
           <div className="bg-white border border-[#E2E8F4] rounded-3xl p-5 shadow-xs transition-all duration-200">
             <div 
               onClick={() => setIsResourcesSectionOpen(!isResourcesSectionOpen)}
@@ -511,10 +512,8 @@ export default function StudentDashboardPage() {
               </div>
             )}
           </div>
-
         </div>
 
-        {/* Панель пошуку та вибору класу (без розділу) */}
         <div className="bg-white border border-[#E2E8F4] rounded-3xl p-5 sm:p-6 shadow-xs space-y-4">
           <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
             <div className="relative grow">
@@ -523,7 +522,7 @@ export default function StudentDashboardPage() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Пошук теми уроку..."
+                placeholder="Пошук теми, контрольної, тесту або гри..."
                 className="w-full text-xs sm:text-sm pl-11 pr-4 py-3 bg-[#F7F9FD] border border-[#E2E8F4] rounded-2xl outline-none focus:border-[#1E56FF] focus:bg-white transition"
               />
               {searchQuery && (
@@ -559,7 +558,7 @@ export default function StudentDashboardPage() {
                 onChange={(e) => setSelectedGrade(e.target.value)}
                 className="w-full text-xs sm:text-sm px-3.5 py-2.5 bg-[#F7F9FD] border border-[#E2E8F4] rounded-xl outline-none focus:border-[#1E56FF] font-medium cursor-pointer"
               >
-                <option value="">Усі класи</option>
+                <option value="">Усі класи (показати всю програму)</option>
                 {grades.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name}
@@ -570,7 +569,6 @@ export default function StudentDashboardPage() {
           </div>
         </div>
 
-        {/* Список тем уроків */}
         <div className="space-y-4">
           <div className="flex items-center justify-between text-xs font-mono-math text-[#5E687E] px-1">
             <span>
@@ -601,7 +599,6 @@ export default function StudentDashboardPage() {
                       isExpanded ? 'border-[#1E56FF] ring-1 ring-[#1E56FF]' : 'border-[#E2E8F4] hover:border-[#1E56FF]/60'
                     }`}
                   >
-                    {/* Заголовок теми */}
                     <div
                       onClick={() => setExpandedTopicId(isExpanded ? null : topic.id)}
                       className="p-6 cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-4 select-none"
@@ -612,7 +609,6 @@ export default function StudentDashboardPage() {
                             {topic.grade_name}
                           </span>
 
-                          {/* Бейдж стану вивчення */}
                           <div className="flex items-center gap-1 ml-auto sm:ml-0">
                             {status === 'completed' && (
                               <span className="px-2.5 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[#00BA7C] font-mono-math font-bold text-[11px] inline-flex items-center gap-1">
@@ -658,7 +654,6 @@ export default function StudentDashboardPage() {
                       </div>
                     </div>
 
-                    {/* Покроковий блок матеріалів теми */}
                     {isExpanded && (
                       <div className="p-6 bg-[#FAFCFF] border-t border-[#EDF2FA] space-y-6 animate-in fade-in duration-200">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E2E8F4]">
@@ -694,12 +689,11 @@ export default function StudentDashboardPage() {
                           </div>
                         </div>
 
-                        {/* КРОК 1: ТЕОРІЯ ТА ПОЯСНЕННЯ */}
                         {topic.materials.theory.length > 0 && (
                           <div className="space-y-2.5">
                             <div className="flex items-center gap-2 text-xs font-display font-bold text-[#0D1117]">
                               <span className="w-5 h-5 rounded-full bg-[#1E56FF] text-white flex items-center justify-center text-[11px]">1</span>
-                              <span>Теорія та короткий конспект</span>
+                              <span>Теорія та короткий конспект ({topic.materials.theory.length})</span>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-7">
                               {topic.materials.theory.map((item) => (
@@ -722,12 +716,11 @@ export default function StudentDashboardPage() {
                           </div>
                         )}
 
-                        {/* КРОК 2: НАОЧНІСТЬ ТА ПРЕЗЕНТАЦІЯ */}
                         {topic.materials.presentation.length > 0 && (
                           <div className="space-y-2.5">
                             <div className="flex items-center gap-2 text-xs font-display font-bold text-[#0D1117]">
                               <span className="w-5 h-5 rounded-full bg-[#1E56FF] text-white flex items-center justify-center text-[11px]">2</span>
-                              <span>Презентація та приклади з розбором</span>
+                              <span>Презентація та приклади ({topic.materials.presentation.length})</span>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-7">
                               {topic.materials.presentation.map((item) => (
@@ -750,12 +743,11 @@ export default function StudentDashboardPage() {
                           </div>
                         )}
 
-                        {/* КРОК 3: ПРАКТИКА ТА ТРЕНАЖЕР / ГРА */}
                         {topic.materials.practice.length > 0 && (
                           <div className="space-y-2.5">
                             <div className="flex items-center gap-2 text-xs font-display font-bold text-[#0D1117]">
                               <span className="w-5 h-5 rounded-full bg-[#1E56FF] text-white flex items-center justify-center text-[11px]">3</span>
-                              <span>Практика та інтерактивні тренажери</span>
+                              <span>Практика та інтерактивні тренажери ({topic.materials.practice.length})</span>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-7">
                               {topic.materials.practice.map((item) => (
@@ -778,12 +770,11 @@ export default function StudentDashboardPage() {
                           </div>
                         )}
 
-                        {/* КРОК 4: САМОПЕРЕВІРКА ТА ТЕСТИ */}
                         {topic.materials.assessment.length > 0 && (
                           <div className="space-y-2.5">
                             <div className="flex items-center gap-2 text-xs font-display font-bold text-[#0D1117]">
                               <span className="w-5 h-5 rounded-full bg-[#00BA7C] text-white flex items-center justify-center text-[11px]">4</span>
-                              <span>Самоперевірка, тести та завдання</span>
+                              <span>Самоперевірка, тести та контрольні ({topic.materials.assessment.length})</span>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-7">
                               {topic.materials.assessment.map((item) => (
@@ -806,11 +797,10 @@ export default function StudentDashboardPage() {
                           </div>
                         )}
 
-                        {/* ДОДАТКОВІ МАТЕРІАЛИ */}
                         {topic.materials.other.length > 0 && (
                           <div className="space-y-2.5">
                             <div className="flex items-center gap-2 text-xs font-display font-bold text-[#5E687E]">
-                              <span>Додаткові матеріали теми</span>
+                              <span>Додаткові матеріали ({topic.materials.other.length})</span>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-7">
                               {topic.materials.other.map((item) => (
@@ -841,10 +831,10 @@ export default function StudentDashboardPage() {
               </div>
               <div>
                 <h3 className="font-display font-black text-lg text-[#0D1117]">
-                  Тем не знайдено
+                  Матеріалів не знайдено
                 </h3>
                 <p className="text-xs text-[#5E687E] mt-1">
-                  За обраними параметрами тем наразі немає. Спробуйте змінити клас або скинути пошук.
+                  За запитом «{searchQuery}» результатів немає. Спробуйте скинути пошук.
                 </p>
               </div>
               <button
@@ -860,7 +850,6 @@ export default function StudentDashboardPage() {
 
       </div>
 
-      {/* МОДАЛЬНЕ ВІКНО: ПОВНА ШПАРГАЛКА ФОРМУЛ */}
       {isFormulasModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0D1117]/60 backdrop-blur-sm animate-in fade-in">
           <div className="relative w-full max-w-3xl bg-white border border-[#E2E8F4] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 max-h-[85vh] overflow-y-auto">

@@ -265,7 +265,7 @@ function InlineMaterialViewer({
         {typeName || 'Навчальний файл'}
       </h4>
       <p className="text-xs sm:text-sm text-[#5E687E] max-w-md mb-6">
-        Цей формат оптимізовано для завантаження на ваш пристрій.
+        Цей формат оптимізовано для перегляду та завантаження.
       </p>
 
       {fileUrl && (
@@ -364,7 +364,7 @@ function InlineActionButtons({
   );
 }
 
-function InlineRelatedCard({ item }: { item: any }) {
+function InlineRelatedCard({ item, isStudent }: { item: any; isStudent: boolean }) {
   return (
     <Link
       href={`/material/${item.id}`}
@@ -411,7 +411,6 @@ export default function MaterialDetailPage() {
   const [gradeName, setGradeName] = useState<string | null>(null);
   const [typeName, setTypeName] = useState<string | null>(null);
   const [typeSlug, setTypeSlug] = useState<string | null>(null);
-  const [sectionName, setSectionName] = useState<string | null>(null);
   const [topicName, setTopicName] = useState<string | null>(null);
   const [relatedMaterials, setRelatedMaterials] = useState<any[]>([]);
 
@@ -442,32 +441,27 @@ export default function MaterialDetailPage() {
         setMaterial(mat);
         setMaterialFiles(filesRes.data || []);
 
-        const [gRes, tRes, sRes, topRes] = await Promise.all([
+        const [gRes, tRes, topRes] = await Promise.all([
           mat.grade_id ? supabase.from('grades').select('name').eq('id', mat.grade_id).maybeSingle() : Promise.resolve({ data: null }),
           mat.material_type_id ? supabase.from('material_types').select('name, slug').eq('id', mat.material_type_id).maybeSingle() : Promise.resolve({ data: null }),
-          mat.section_id ? supabase.from('sections').select('name').eq('id', mat.section_id).maybeSingle() : Promise.resolve({ data: null }),
           mat.topic_id ? supabase.from('topics').select('name').eq('id', mat.topic_id).maybeSingle() : Promise.resolve({ data: null }),
         ]);
 
         setGradeName(gRes.data?.name || null);
         setTypeName(tRes.data?.name || null);
         setTypeSlug(tRes.data?.slug || null);
-        setSectionName(sRes.data?.name || null);
         setTopicName(topRes.data?.name || null);
 
-        // 🌟 1. ПЕРЕВІРКА: ЧИ КОРИСТУВАЧ Є УЧНЕМ
         let isStudent = false;
         let currentEmail = '';
 
         if (typeof window !== 'undefined') {
-          // Перевіряємо локальну сесію учня
           const studentSessionRaw = localStorage.getItem('math_hub_student_session');
           const hasStudentCookie = document.cookie.includes('student_auth=true');
 
           if (studentSessionRaw || hasStudentCookie) {
             isStudent = true;
             setIsStudentUser(true);
-            // УЧНЯМ ВІДКРИТІ ВСІ PRO МАТЕРІАЛИ
             setHasAccess(true);
           }
 
@@ -476,12 +470,10 @@ export default function MaterialDetailPage() {
           }
         }
 
-        // 🌟 2. ПЕРЕВІРКА АВТОРИЗАЦІЇ ВИКЛАДАЧА ЧЕРЕЗ SUPABASE
         const { data: { user } } = await supabase.auth.getUser();
         if (user?.email) {
           currentEmail = user.email;
 
-          // Якщо роль у профілі - student, надаємо повний доступ
           const { data: profileData } = await supabase
             .from('profiles')
             .select('role')
@@ -495,7 +487,6 @@ export default function MaterialDetailPage() {
           }
         }
 
-        // Якщо це не учень, виконуємо звичайну викладацьку перевірку Pro-підписки
         if (!isStudent && currentEmail) {
           const cleanEmail = currentEmail.trim().toLowerCase();
 
@@ -525,7 +516,6 @@ export default function MaterialDetailPage() {
           }
         }
 
-        // Безкоштовні матеріали доступні всім
         if (!mat.is_premium && mat.access_tier !== 'grade_pro' && mat.access_tier !== 'pro_all' && mat.is_pro !== true) {
           setHasAccess(true);
         }
@@ -543,7 +533,6 @@ export default function MaterialDetailPage() {
               grades ( name ),
               material_types ( name )
             `)
-            .eq('is_published', true)
             .neq('id', mat.id)
             .eq('grade_id', mat.grade_id)
             .limit(3);
@@ -592,11 +581,11 @@ export default function MaterialDetailPage() {
             {error || 'Не вдалося завантажити дані для цього уроку.'}
           </p>
           <Link
-            href="/catalog"
+            href={isStudentUser ? "/student" : "/catalog"}
             className="font-display font-bold text-xs sm:text-sm px-6 py-3.5 rounded-xl bg-[#1E56FF] text-white hover:bg-[#0D33B3] transition-all inline-flex items-center gap-2"
           >
             <ArrowLeft className="w-4 h-4" />
-            Повернутися в каталог
+            {isStudentUser ? "Повернутися в кабінет учня" : "Повернутися в каталог"}
           </Link>
         </div>
       </div>
@@ -604,7 +593,7 @@ export default function MaterialDetailPage() {
   }
 
   const isPremiumMaterial = material.is_premium || material.access_tier === 'grade_pro' || material.access_tier === 'pro_all' || material.is_pro === true;
-  const isLocked = isPremiumMaterial && !hasAccess;
+  const isLocked = !isStudentUser && isPremiumMaterial && !hasAccess;
 
   const formattedDate = material.created_at
     ? new Date(material.created_at).toLocaleDateString('uk-UA', {
@@ -620,7 +609,6 @@ export default function MaterialDetailPage() {
     <div className="min-h-screen bg-volya-grid py-8 sm:py-12">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
         
-        {/* Хлібні крихти */}
         <nav className="flex flex-wrap items-center gap-1.5 text-xs font-mono-math text-[#5E687E]">
           <Link 
             href={isStudentUser ? "/student" : "/catalog"} 
@@ -647,7 +635,6 @@ export default function MaterialDetailPage() {
           </span>
         </nav>
 
-        {/* Картка опису */}
         <div className="bg-white border border-[#E2E8F4] rounded-3xl p-6 sm:p-10 shadow-xs space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -712,16 +699,15 @@ export default function MaterialDetailPage() {
           )}
         </div>
 
-        {/* БЛОК БЛОКУВАННЯ АБО РОБОЧА ОБЛАСТЬ */}
         {isLocked ? (
           <div className="p-8 sm:p-12 rounded-3xl bg-gradient-to-br from-[#0D1117] to-[#1E293B] text-white text-center space-y-6 shadow-xl border border-white/10">
             <div className="w-16 h-16 rounded-2xl bg-[#1E56FF]/20 text-[#1E56FF] flex items-center justify-center mx-auto border border-[#1E56FF]/30">
               <Lock className="w-8 h-8" />
             </div>
             <div className="space-y-2 max-w-lg mx-auto">
-              <h3 className="font-display font-black text-2xl">Матеріал доступний для іншого класу або за повним тарифом Pro</h3>
+              <h3 className="font-display font-black text-2xl">Матеріал доступний за тарифом Pro</h3>
               <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">
-                У вас активовано тариф на один конкретний клас. Щоб отримати доступ до матеріалів цього класу, оновіть підписку до повного каталогу або зверніться до адміністратора.
+                Оформіть доступ до бібліотеки для викладання або зверніться до адміністратора.
               </p>
             </div>
             <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
@@ -736,7 +722,6 @@ export default function MaterialDetailPage() {
           </div>
         ) : (
           <>
-            {/* Робоча область: Гра / PDF / Список файлів */}
             {(primaryFileUrl || material.external_url || material.content) && (
               <section className="space-y-3">
                 <div className="flex items-center justify-between px-1">
@@ -758,7 +743,6 @@ export default function MaterialDetailPage() {
               </section>
             )}
 
-            {/* Блок конспекту */}
             {material.content && !material.content.includes('<html') && (
               <section className="space-y-3">
                 <div className="flex items-center justify-between px-1">
@@ -796,7 +780,6 @@ export default function MaterialDetailPage() {
           </>
         )}
 
-        {/* Схожі матеріали */}
         {relatedMaterials.length > 0 && (
           <section className="pt-8 space-y-6">
             <div className="flex items-center justify-between">
@@ -818,7 +801,7 @@ export default function MaterialDetailPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {relatedMaterials.map((item: any) => (
-                <InlineRelatedCard key={item.id} item={item} />
+                <InlineRelatedCard key={item.id} item={item} isStudent={isStudentUser} />
               ))}
             </div>
           </section>
