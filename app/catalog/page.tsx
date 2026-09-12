@@ -12,6 +12,26 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 
+// Надійне визначення, чи є матеріал Pro (платним)
+function checkIsPro(item: any): boolean {
+  if (!item) return false;
+
+  // Прямі булеві поля
+  if (item.is_pro === true) return true;
+  if (item.is_premium === true) return true;
+  if (item.is_free === false) return true;
+  if (item.is_pro === false || item.is_premium === false || item.is_free === true) return false;
+
+  // Текстові поля доступу чи тарифів
+  const tier = String(item.access_tier || item.access_level || item.tier || item.plan || item.type_access || '').toLowerCase();
+  if (tier.includes('pro') || tier.includes('premium') || tier.includes('paid')) return true;
+
+  // Числові значення (ціна більше 0)
+  if (typeof item.price === 'number' && item.price > 0) return true;
+
+  return false;
+}
+
 function CatalogContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -43,7 +63,11 @@ function CatalogContent() {
       setIsLoading(true);
       try {
         const [mRes, gRes, tRes, sRes] = await Promise.all([
-          supabase.from('materials').select('*').eq('is_published', true).order('created_at', { ascending: false }),
+          supabase
+            .from('materials')
+            .select('*')
+            .eq('is_published', true)
+            .order('created_at', { ascending: false }),
           supabase.from('grades').select('*'),
           supabase.from('material_types').select('*'),
           supabase.from('sections').select('*'),
@@ -54,16 +78,32 @@ function CatalogContent() {
         const rawTypes = tRes.data || [];
         const rawSections = sRes.data || [];
 
-        setGrades(rawGrades);
-        setMaterialTypes(rawTypes);
-        setSections(rawSections);
+        // Виключаємо фізику з фільтра розділів
+        const mathSections = rawSections.filter((s: any) => {
+          const name = String(s.name || '').toLowerCase();
+          return !name.includes('фізик') && !name.includes('physic');
+        });
 
-        const enriched = rawMaterials.map((m) => ({
-          ...m,
-          grades: rawGrades.find((g: any) => g.id === m.grade_id),
-          material_types: rawTypes.find((t: any) => t.id === m.material_type_id),
-          sections: rawSections.find((s: any) => s.id === m.section_id),
-        }));
+        const sortedGrades = [...rawGrades].sort((a: any, b: any) => (a.order ?? 0) - (b.order ?? 0));
+
+        setGrades(sortedGrades);
+        setMaterialTypes(rawTypes);
+        setSections(mathSections);
+
+        const enriched = rawMaterials
+          .map((m) => ({
+            ...m,
+            grades: rawGrades.find((g: any) => g.id === m.grade_id),
+            material_types: rawTypes.find((t: any) => t.id === m.material_type_id),
+            sections: rawSections.find((s: any) => s.id === m.section_id),
+          }))
+          // Виключаємо фізику з матеріалів
+          .filter((m) => {
+            const title = String(m.title || '').toLowerCase();
+            const desc = String(m.description || '').toLowerCase();
+            const secName = String(m.sections?.name || '').toLowerCase();
+            return !title.includes('фізик') && !desc.includes('фізик') && !secName.includes('фізик');
+          });
 
         setMaterials(enriched);
       } catch (err) {
@@ -76,10 +116,10 @@ function CatalogContent() {
     loadCatalogData();
   }, [supabase]);
 
-  // Абсолютно надійна фільтрація
+  // Фільтрація + обов'язкове сортування (Free спочатку, Pro потім)
   const filteredMaterials = useMemo(() => {
-    return materials.filter((item) => {
-      // 1. Пошук за текстовим запитом
+    const matched = materials.filter((item) => {
+      // 1. Пошук
       const matchesQuery = searchQuery.trim()
         ? item.title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
           item.description?.toLowerCase().includes(searchQuery.toLowerCase())
@@ -99,7 +139,7 @@ function CatalogContent() {
           itemGradeName.includes(selectedGrade.toLowerCase());
       }
 
-      // 3. Фільтрація типів матеріалів
+      // 3. Фільтрація типів
       let matchesType = true;
       if (selectedType) {
         matchesType = 
@@ -113,6 +153,19 @@ function CatalogContent() {
       const matchesSection = selectedSection ? item.section_id === selectedSection : true;
 
       return matchesQuery && matchesGrade && matchesType && matchesSection;
+    });
+
+    // Сортування: Free (0) завжди перед Pro (1)
+    return [...matched].sort((a, b) => {
+      const aIsPro = checkIsPro(a) ? 1 : 0;
+      const bIsPro = checkIsPro(b) ? 1 : 0;
+
+      if (aIsPro !== bIsPro) {
+        return aIsPro - bIsPro; // 0 (Free) йдуть першими, 1 (Pro) — в кінці
+      }
+
+      // Всередині однакової категорії сортуємо за датою створення (новіші вище)
+      return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
     });
   }, [materials, grades, searchQuery, selectedGrade, selectedType, selectedSection]);
 
@@ -246,7 +299,7 @@ function CatalogContent() {
           ) : filteredMaterials.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {filteredMaterials.map((m) => {
-                const isItemLocked = m.is_premium || m.access_tier === 'grade_pro' || m.access_tier === 'pro_all';
+                const isItemLocked = checkIsPro(m);
 
                 return (
                   <div

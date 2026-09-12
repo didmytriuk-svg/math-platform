@@ -12,7 +12,12 @@ import {
   Copy,
   Check,
   Clock,
-  FileText
+  FileText,
+  ShieldAlert,
+  GraduationCap,
+  School,
+  MapPin,
+  BookOpen
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 
@@ -20,14 +25,19 @@ export default function AdminSubscriptionsPage() {
   const supabase = createClient();
 
   const [subscriptions, setSubscriptions] = useState<any[]>([]);
-  const [requests, setRequests] = useState<any[]>([]);
+  const [allIncomingRequests, setAllIncomingRequests] = useState<any[]>([]);
   const [grades, setGrades] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Поля форми
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [contact, setContact] = useState('');
   const [tier, setTier] = useState('pro_all');
+  const [roleType, setRoleType] = useState<'teacher' | 'student'>('teacher');
+  const [selectedGradeId, setSelectedGradeId] = useState<string>('');
+  const [currentRequestId, setCurrentRequestId] = useState<string | null>(null);
+  const [currentRequestSource, setCurrentRequestSource] = useState<'subscription' | 'access' | null>(null);
   
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -37,7 +47,7 @@ export default function AdminSubscriptionsPage() {
   const loadData = async () => {
     setIsLoading(true);
     try {
-      const [subRes, reqRes, gradeRes] = await Promise.all([
+      const [subRes, reqRes, accessRes, gradesRes] = await Promise.all([
         supabase
           .from('user_subscriptions')
           .select('*')
@@ -46,12 +56,69 @@ export default function AdminSubscriptionsPage() {
           .from('subscription_requests')
           .select('*')
           .order('created_at', { ascending: false }),
+        supabase
+          .from('access_requests')
+          .select('*')
+          .eq('status', 'pending')
+          .order('created_at', { ascending: false }),
         supabase.from('grades').select('*')
       ]);
 
-      setSubscriptions(subRes.data || []);
-      setRequests(reqRes.data || []);
-      setGrades(gradeRes.data || []);
+      const sortedGrades = (gradesRes.data || []).sort((a: any, b: any) => {
+        const numA = parseInt(a.name?.replace(/\D/g, '') || '0', 10);
+        const numB = parseInt(b.name?.replace(/\D/g, '') || '0', 10);
+        return (a.order ?? numA) - (b.order ?? numB);
+      });
+      setGrades(sortedGrades);
+
+      const gradesMap = new Map(sortedGrades.map((g: any) => [g.id, g.name]));
+
+      // Прив'язуємо назву класу до активних підписок
+      const enrichedSubs = (subRes.data || []).map((s: any) => ({
+        ...s,
+        grade_name: s.grade_id ? gradesMap.get(s.grade_id) || null : null,
+      }));
+      setSubscriptions(enrichedSubs);
+
+      // 1. Платні замовлення
+      const formattedPaidRequests = (reqRes.data || []).map((item: any) => ({
+        id: item.id,
+        source: 'subscription',
+        full_name: item.full_name || 'Невідомий',
+        email: item.email,
+        contact: item.contact || '',
+        tier: item.tier || 'pro_all',
+        grade_id: item.grade_id || null,
+        is_frontline: false,
+        role_type: 'teacher',
+        grade_name: item.grade_id ? gradesMap.get(item.grade_id) || null : null,
+        created_at: item.created_at,
+        details_label: item.tier && item.tier.startsWith('Окрема покупка КТП:') ? item.tier : null,
+      }));
+
+      // 2. Прифронтові заявки
+      const formattedAccessRequests = (accessRes.data || []).map((item: any) => ({
+        id: item.id,
+        source: 'access',
+        full_name: item.full_name || 'Невідомий',
+        email: item.email,
+        contact: item.contact_phone || item.telegram_handle || '',
+        tier: 'free_frontline',
+        grade_id: item.grade_id || null,
+        is_frontline: !!item.is_frontline_or_tot,
+        role_type: item.role_type || 'teacher',
+        grade_name: item.grade_id ? gradesMap.get(item.grade_id) || null : null,
+        school_name: item.school_name || null,
+        city_community: item.city_community || null,
+        reason: item.reason || null,
+        created_at: item.created_at,
+      }));
+
+      const unified = [...formattedPaidRequests, ...formattedAccessRequests].sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+      );
+
+      setAllIncomingRequests(unified);
     } catch (err) {
       console.error('Error loading data:', err);
     } finally {
@@ -61,14 +128,15 @@ export default function AdminSubscriptionsPage() {
 
   useEffect(() => {
     loadData();
-  }, [supabase]);
+  }, []);
 
-  // Функція для перетворення системного коду тарифу на людську назву
   const formatTierName = (tierCode: string) => {
     if (!tierCode) return 'Не вказано';
     if (tierCode.startsWith('Окрема покупка КТП:')) return tierCode;
     
     switch (tierCode) {
+      case 'free_frontline':
+        return 'Пільговий доступ (Прифронтові громади — 0 грн)';
       case 'early_access':
         return 'На період розробки (Ранній доступ — 500 грн)';
       case 'single_grade':
@@ -86,25 +154,42 @@ export default function AdminSubscriptionsPage() {
     }
   };
 
-  // Швидке перенесення даних заявки у форму видачі доступу
+  // Перевірка, чи потрібен вибір конкретного класу
+  const requiresGradeSelection = tier === 'single_grade' || roleType === 'student';
+
   const handleFillFromRequest = (req: any) => {
     setFullName(req.full_name || '');
     setEmail(req.email || '');
     setContact(req.contact || '');
-    if (req.tier) {
-      setTier(req.tier);
-    }
+    setTier(req.tier || (req.is_frontline ? 'free_frontline' : 'pro_all'));
+    setRoleType(req.role_type === 'student' ? 'student' : 'teacher');
+    setSelectedGradeId(req.grade_id || '');
+    setCurrentRequestId(req.id);
+    setCurrentRequestSource(req.source);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleDeleteRequest = async (reqId: string) => {
-    const { error } = await supabase
-      .from('subscription_requests')
-      .delete()
-      .eq('id', reqId);
+  const handleDeleteRequest = async (req: any) => {
+    if (!confirm('Видалити цю заявку зі списку?')) return;
 
-    if (!error) {
-      setRequests((prev) => prev.filter((r) => r.id !== reqId));
+    if (req.source === 'subscription') {
+      const { error } = await supabase
+        .from('subscription_requests')
+        .delete()
+        .eq('id', req.id);
+
+      if (!error) {
+        setAllIncomingRequests((prev) => prev.filter((r) => !(r.id === req.id && r.source === 'subscription')));
+      }
+    } else {
+      const { error } = await supabase
+        .from('access_requests')
+        .update({ status: 'rejected' })
+        .eq('id', req.id);
+
+      if (!error) {
+        setAllIncomingRequests((prev) => prev.filter((r) => !(r.id === req.id && r.source === 'access')));
+      }
     }
   };
 
@@ -116,7 +201,12 @@ export default function AdminSubscriptionsPage() {
     const trimmedEmail = email.trim().toLowerCase();
 
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setErrorMsg('Введіть коректну електронну пошту викладача.');
+      setErrorMsg('Введіть коректну електронну пошту користувача.');
+      return;
+    }
+
+    if (requiresGradeSelection && !selectedGradeId) {
+      setErrorMsg('Будь ласка, оберіть клас для цього типу доступу.');
       return;
     }
 
@@ -135,17 +225,20 @@ export default function AdminSubscriptionsPage() {
         .ilike('email', trimmedEmail)
         .maybeSingle();
 
+      const payload = {
+        tier: tier,
+        grade_id: requiresGradeSelection ? selectedGradeId : null,
+        is_active: true,
+        expires_at: expiresDate.toISOString(),
+        temp_password: generatedPassword,
+      };
+
       let subError = null;
 
       if (existingSub) {
         const { error } = await supabase
           .from('user_subscriptions')
-          .update({
-            tier: tier,
-            is_active: true,
-            expires_at: expiresDate.toISOString(),
-            temp_password: generatedPassword,
-          })
+          .update(payload)
           .eq('id', existingSub.id);
         subError = error;
       } else {
@@ -154,37 +247,52 @@ export default function AdminSubscriptionsPage() {
           .insert({
             user_id: dummyUserId,
             email: trimmedEmail,
-            tier: tier,
-            is_active: true,
-            expires_at: expiresDate.toISOString(),
-            temp_password: generatedPassword,
+            ...payload,
           });
         subError = error;
       }
 
       if (subError) throw subError;
 
-      // Видаляємо заявку зі списку очікування після обробки
-      const matchingReq = requests.find(r => r.email.toLowerCase() === trimmedEmail);
-      if (matchingReq) {
-        await supabase.from('subscription_requests').delete().eq('id', matchingReq.id);
+      if (currentRequestId && currentRequestSource === 'access') {
+        await supabase
+          .from('access_requests')
+          .update({ status: 'approved' })
+          .eq('id', currentRequestId);
+      } else if (currentRequestId && currentRequestSource === 'subscription') {
+        await supabase
+          .from('subscription_requests')
+          .delete()
+          .eq('id', currentRequestId);
+      } else {
+        await Promise.all([
+          supabase.from('subscription_requests').delete().ilike('email', trimmedEmail),
+          supabase.from('access_requests').update({ status: 'approved' }).ilike('email', trimmedEmail)
+        ]);
       }
 
+      const selectedGradeObj = grades.find((g) => g.id === selectedGradeId);
+
       setCreatedDetails({
-        fullName: fullName.trim() || 'Викладач',
+        fullName: fullName.trim() || (roleType === 'teacher' ? 'Викладач' : 'Учень'),
         email: trimmedEmail,
         password: generatedPassword,
         tierName: formatTierName(tier),
+        roleName: roleType === 'teacher' ? 'Викладач' : 'Учень',
+        gradeName: selectedGradeObj?.name || null,
         expiresAt: expiresDate.toLocaleDateString('uk-UA'),
       });
 
       setFullName('');
       setEmail('');
       setContact('');
+      setSelectedGradeId('');
+      setCurrentRequestId(null);
+      setCurrentRequestSource(null);
       
       await loadData();
     } catch (err: any) {
-      setErrorMsg(err.message || 'Сталася помилка при збереженні підписки.');
+      setErrorMsg(err.message || 'Сталася помилка при збереженні доступу.');
     } finally {
       setIsSubmitting(false);
     }
@@ -229,44 +337,99 @@ export default function AdminSubscriptionsPage() {
         </div>
 
         {/* БЛОК ЗАЯВОК З САЙТУ */}
-        {requests.length > 0 && (
+        {allIncomingRequests.length > 0 && (
           <div className="bg-amber-50/60 border border-amber-200 rounded-3xl p-6 sm:p-7 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Clock className="w-5 h-5 text-amber-600" />
                 <h3 className="font-display font-black text-lg text-[#0D1117]">
-                  Нові замовлення та заявки з сайту ({requests.length})
+                  Нові замовлення та заявки з сайту ({allIncomingRequests.length})
                 </h3>
               </div>
-              <span className="text-xs text-[#5E687E]">Перевірте оплату та надішліть файл або доступ</span>
+              <span className="text-xs text-[#5E687E]">Перевірте оплату або підтвердіть прифронтовий доступ</span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {requests.map((req) => {
+              {allIncomingRequests.map((req) => {
                 const isKtpSingle = req.tier && req.tier.startsWith('Окрема покупка КТП:');
+                const isFrontline = req.is_frontline;
                 const readableTier = formatTierName(req.tier);
 
                 return (
-                  <div key={req.id} className="bg-white border border-amber-200 rounded-2xl p-4 shadow-2xs space-y-3 flex flex-col justify-between">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-display font-bold text-xs text-[#0D1117]">{req.full_name}</span>
-                        <span className="text-[10px] font-mono text-[#5E687E]">
+                  <div key={`${req.source}-${req.id}`} className="bg-white border border-amber-200 rounded-2xl p-4 shadow-2xs space-y-3 flex flex-col justify-between">
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="font-display font-bold text-xs text-[#0D1117] block">
+                            {req.full_name}
+                          </span>
+                          <span className="font-mono text-[11px] text-[#1E56FF] break-all">
+                            {req.email}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-mono text-[#5E687E] shrink-0">
                           {new Date(req.created_at).toLocaleDateString('uk-UA')}
                         </span>
                       </div>
-                      <p className="font-mono text-xs text-[#1E56FF]">{req.email}</p>
                       
-                      <div className={`p-2.5 rounded-xl border text-xs space-y-1 ${isKtpSingle ? 'bg-blue-50/50 border-blue-200 text-[#1E56FF]' : 'bg-emerald-50/50 border-emerald-200 text-emerald-700'}`}>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span className="px-2 py-0.5 rounded-md bg-[#EFF4FF] border border-[#D5E2FF] text-[#1E56FF] font-mono-math font-bold text-[10px] inline-flex items-center gap-1">
+                          <GraduationCap className="w-3 h-3" />
+                          {req.role_type === 'student' ? 'Учень' : 'Викладач'}
+                        </span>
+
+                        {req.grade_name && (
+                          <span className="px-2 py-0.5 rounded-md bg-[#0D1117] text-white font-display font-bold text-[10px]">
+                            {req.grade_name}
+                          </span>
+                        )}
+
+                        {isFrontline && (
+                          <span className="px-2 py-0.5 rounded-md bg-blue-100 border border-blue-300 text-[#1E56FF] font-mono-math font-bold text-[10px] inline-flex items-center gap-1">
+                            <ShieldAlert className="w-3 h-3" />
+                            Прифронт
+                          </span>
+                        )}
+                      </div>
+
+                      <div className={`p-2.5 rounded-xl border text-xs space-y-1 ${
+                        isFrontline 
+                          ? 'bg-blue-50/50 border-blue-200 text-[#1E56FF]' 
+                          : isKtpSingle 
+                          ? 'bg-blue-50/50 border-blue-200 text-[#1E56FF]' 
+                          : 'bg-emerald-50/50 border-emerald-200 text-emerald-700'
+                      }`}>
                         <div className="flex items-center gap-1.5 font-bold">
-                          {isKtpSingle ? <FileText className="w-3.5 h-3.5 shrink-0" /> : <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                          {isKtpSingle ? (
+                            <FileText className="w-3.5 h-3.5 shrink-0" />
+                          ) : isFrontline ? (
+                            <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          )}
                           <span className="leading-tight">{readableTier}</span>
                         </div>
+
                         {isKtpSingle && (
                           <p className="text-[10px] text-[#5E687E] italic">
                             💡 Надішліть цей файл на пошту викладача протягом до 20 хвилин.
                           </p>
                         )}
+
+                        {req.city_community && (
+                          <div className="text-[11px] text-[#0D1117] flex items-center gap-1 pt-0.5">
+                            <MapPin className="w-3 h-3 text-[#5E687E] shrink-0" />
+                            <span className="truncate">{req.city_community}</span>
+                          </div>
+                        )}
+
+                        {req.school_name && (
+                          <div className="text-[11px] text-[#0D1117] flex items-center gap-1">
+                            <School className="w-3 h-3 text-[#5E687E] shrink-0" />
+                            <span className="truncate">{req.school_name}</span>
+                          </div>
+                        )}
+
                         {req.contact && <p className="text-[11px] text-[#0D1117] pt-0.5">Контакт: {req.contact}</p>}
                       </div>
                     </div>
@@ -281,9 +444,9 @@ export default function AdminSubscriptionsPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDeleteRequest(req.id)}
+                        onClick={() => handleDeleteRequest(req)}
                         className="p-2 text-red-500 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
-                        title="Видалити заявку"
+                        title="Відхилити або видалити заявку"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -305,7 +468,7 @@ export default function AdminSubscriptionsPage() {
                   Видати або оновити доступ
                 </h2>
                 <p className="text-xs text-[#5E687E] mt-0.5">
-                  Реєстрація чи оновлення даних для викладача
+                  Реєстрація доступу для викладача або учня
                 </p>
               </div>
 
@@ -324,6 +487,8 @@ export default function AdminSubscriptionsPage() {
                   </div>
                   <div className="p-4 rounded-xl bg-white border border-[#E2E8F4] text-xs space-y-1.5 font-mono text-[#0D1117]">
                     <p>🌐 <strong>Сайт:</strong> {typeof window !== 'undefined' ? window.location.origin : ''}/login</p>
+                    <p>🎓 <strong>Роль:</strong> {createdDetails.roleName}</p>
+                    {createdDetails.gradeName && <p>📚 <strong>Клас:</strong> {createdDetails.gradeName}</p>}
                     <p>👤 <strong>Ім'я:</strong> {createdDetails.fullName}</p>
                     <p>📧 <strong>Логін:</strong> {createdDetails.email}</p>
                     <p>🔑 <strong>Пароль:</strong> {createdDetails.password}</p>
@@ -334,9 +499,40 @@ export default function AdminSubscriptionsPage() {
               )}
 
               <form onSubmit={handleCreateSubscription} className="space-y-4">
+                {/* Вибір ролі */}
                 <div>
                   <label className="block font-display font-bold text-xs text-[#0D1117] uppercase tracking-wider mb-2">
-                    Ім'я та прізвище викладача
+                    Роль користувача
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setRoleType('teacher')}
+                      className={`py-2 text-xs font-display font-bold rounded-xl border transition-all cursor-pointer ${
+                        roleType === 'teacher'
+                          ? 'bg-[#1E56FF] text-white border-[#1E56FF]'
+                          : 'bg-[#F7F9FD] border-[#E2E8F4] text-[#5E687E] hover:text-[#0D1117]'
+                      }`}
+                    >
+                      Викладач
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRoleType('student')}
+                      className={`py-2 text-xs font-display font-bold rounded-xl border transition-all cursor-pointer ${
+                        roleType === 'student'
+                          ? 'bg-[#1E56FF] text-white border-[#1E56FF]'
+                          : 'bg-[#F7F9FD] border-[#E2E8F4] text-[#5E687E] hover:text-[#0D1117]'
+                      }`}
+                    >
+                      Учень
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-display font-bold text-xs text-[#0D1117] uppercase tracking-wider mb-2">
+                    Ім'я та прізвище
                   </label>
                   <input
                     type="text"
@@ -349,13 +545,13 @@ export default function AdminSubscriptionsPage() {
 
                 <div>
                   <label className="block font-display font-bold text-xs text-[#0D1117] uppercase tracking-wider mb-2">
-                    Email викладача *
+                    Email користувача *
                   </label>
                   <input
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="teacher@school.edu.ua"
+                    placeholder="user@school.edu.ua"
                     className="w-full text-sm bg-[#F7F9FD] border border-[#E2E8F4] text-[#0D1117] rounded-xl px-4 py-3 outline-none focus:border-[#1E56FF]"
                     required
                   />
@@ -382,14 +578,56 @@ export default function AdminSubscriptionsPage() {
                     type="text"
                     value={tier}
                     onChange={(e) => setTier(e.target.value)}
-                    placeholder="pro_all або early_access або single_grade"
+                    placeholder="single_grade, pro_all, free_frontline"
                     className="w-full text-sm bg-[#F7F9FD] border border-[#E2E8F4] text-[#0D1117] rounded-xl px-4 py-3 outline-none focus:border-[#1E56FF]"
                     required
                   />
-                  <p className="text-[11px] text-[#5E687E] mt-1">
-                    Можна вказати <code className="text-[#1E56FF]">pro_all</code>, <code className="text-[#1E56FF]">early_access</code>, <code className="text-[#1E56FF]">single_grade</code> тощо.
-                  </p>
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {[
+                      { code: 'single_grade', label: 'Один клас' },
+                      { code: 'pro_all', label: 'Весь каталог' },
+                      { code: 'free_frontline', label: 'Прифронт (0 грн)' },
+                    ].map((btn) => (
+                      <button
+                        key={btn.code}
+                        type="button"
+                        onClick={() => setTier(btn.code)}
+                        className={`text-[11px] px-2.5 py-1 rounded-lg border font-mono transition-all cursor-pointer ${
+                          tier === btn.code
+                            ? 'bg-[#1E56FF] text-white border-[#1E56FF]'
+                            : 'bg-white border-[#E2E8F4] text-[#5E687E] hover:border-[#1E56FF]'
+                        }`}
+                      >
+                        {btn.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
+                {/* БЛОК ВИБОРУ КЛАСУ (З'являється для single_grade або для учнів) */}
+                {requiresGradeSelection && (
+                  <div className="p-4 rounded-2xl bg-blue-50/60 border border-blue-200 space-y-2 animate-in fade-in">
+                    <label className="block font-display font-bold text-xs text-[#1E56FF] uppercase tracking-wider">
+                      Оберіть клас доступу *
+                    </label>
+                    <select
+                      value={selectedGradeId}
+                      onChange={(e) => setSelectedGradeId(e.target.value)}
+                      className="w-full text-sm bg-white border border-blue-200 text-[#0D1117] rounded-xl px-4 py-3 outline-none focus:border-[#1E56FF] cursor-pointer"
+                      required
+                    >
+                      <option value="">Оберіть клас (5–11)...</option>
+                      {grades.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-[#5E687E]">
+                      Користувач матиме відкритий доступ до всіх матеріалів цього класу.
+                    </p>
+                  </div>
+                )}
 
                 <button
                   type="submit"
@@ -397,13 +635,13 @@ export default function AdminSubscriptionsPage() {
                   className="w-full font-display font-bold text-xs sm:text-sm py-3.5 bg-[#1E56FF] hover:bg-[#0D33B3] text-white rounded-xl transition-all shadow-xs inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
                 >
                   {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                  Підтвердити оплату та зберегти доступ
+                  Підтвердити та зберегти доступ
                 </button>
               </form>
             </div>
           </div>
 
-          {/* Список викладачів з паролями */}
+          {/* Список користувачів з паролями */}
           <div className="space-y-6">
             <div className="bg-white border border-[#E2E8F4] rounded-3xl p-6 sm:p-8 shadow-xs space-y-4">
               <div className="border-b border-[#F1F4FA] pb-4 flex items-center justify-between">
@@ -412,7 +650,7 @@ export default function AdminSubscriptionsPage() {
                     Активні користувачі ({subscriptions.length})
                   </h3>
                   <p className="text-xs text-[#5E687E] mt-0.5">
-                    Викладачі з діючими доступами
+                    Викладачі та учні з діючими доступами
                   </p>
                 </div>
                 <button 
@@ -432,9 +670,17 @@ export default function AdminSubscriptionsPage() {
                   {subscriptions.map((sub) => (
                     <div key={sub.id} className="p-4 rounded-2xl bg-[#F7F9FD] border border-[#E2E8F4] space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="font-mono text-xs font-bold text-[#0D1117] truncate">
-                          {sub.email}
-                        </p>
+                        <div className="flex items-center gap-2">
+                          <p className="font-mono text-xs font-bold text-[#0D1117] truncate">
+                            {sub.email}
+                          </p>
+                          {sub.grade_name && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#0D1117] text-white font-display font-bold text-[10px] inline-flex items-center gap-1 shrink-0">
+                              <BookOpen className="w-3 h-3" />
+                              {sub.grade_name}
+                            </span>
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={() => handleDeleteSub(sub.id)}
@@ -474,7 +720,7 @@ export default function AdminSubscriptionsPage() {
                 </div>
               ) : (
                 <p className="text-xs text-[#5E687E] py-12 text-center italic">
-                  Викладачів поки що немає в базі даних.
+                  Користувачів поки що немає в базі даних.
                 </p>
               )}
             </div>

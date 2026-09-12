@@ -11,11 +11,11 @@ import {
   LogIn,
   KeyRound,
   FileText,
-  MessageSquareWarning,
   Send,
   X,
   Headphones,
-  Loader2
+  Loader2,
+  HeartHandshake
 } from 'lucide-react';
 import { MathParticles } from '@/components/ui/MathParticles';
 import { createClient } from '@/lib/supabase/client';
@@ -23,7 +23,6 @@ import { createClient } from '@/lib/supabase/client';
 export default function HomePage({ grades = [], dbMaterials = [] }: { grades?: any[], dbMaterials?: any[] }) {
   const supabase = createClient();
 
-  // Стан для модального вікна підтримки
   const [isSupportOpen, setIsSupportOpen] = useState(false);
   const [supportName, setSupportName] = useState('');
   const [supportContact, setSupportContact] = useState('');
@@ -246,7 +245,7 @@ export default function HomePage({ grades = [], dbMaterials = [] }: { grades?: a
             </p>
           </div>
 
-          <div className="max-w-2xl mx-auto w-full space-y-3">
+          <div className="max-w-2xl mx-auto w-full space-y-4">
             <form
               action="/catalog"
               method="GET"
@@ -269,16 +268,59 @@ export default function HomePage({ grades = [], dbMaterials = [] }: { grades?: a
               </button>
             </form>
 
-            <div className="flex items-center justify-center gap-4 text-xs">
+            <div className="flex flex-wrap items-center justify-center gap-3 text-xs pt-1">
+              <Link
+                href="/pricing"
+                className="font-display font-bold text-xs px-4 py-2 rounded-xl bg-[#1E56FF] hover:bg-[#0D33B3] text-white transition-all shadow-xs inline-flex items-center gap-1.5"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Отримати доступ до матеріалів</span>
+              </Link>
+
               <Link
                 href="/login"
-                className="font-display font-bold text-[#1E56FF] hover:underline inline-flex items-center gap-1.5 py-1 px-2.5 rounded-lg hover:bg-white/60 transition-all"
+                className="font-display font-bold text-[#5E687E] hover:text-[#0D1117] inline-flex items-center gap-1.5 py-2 px-3 rounded-xl hover:bg-white/80 transition-all"
               >
-                <LogIn className="w-4 h-4" />
-                Вже маєте доступ? Увійти до кабінету
+                <LogIn className="w-3.5 h-3.5 text-[#1E56FF]" />
+                <span>Вже маєте доступ? Увійти</span>
               </Link>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* БАНЕР СОЦІАЛЬНОЇ ПІДТРИМКИ (ПРИФРОНТОВІ ГРОМАДИ) */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+        <div className="relative overflow-hidden bg-gradient-to-r from-[#EFF4FF] via-white to-[#F7F9FD] border-2 border-[#D5E2FF] rounded-3xl p-6 sm:p-8 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+          <div className="flex items-start gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-[#1E56FF] text-white flex items-center justify-center shrink-0 shadow-xs">
+              <HeartHandshake className="w-6 h-6" />
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-mono-math font-bold uppercase tracking-wider text-[#1E56FF] bg-white border border-[#D5E2FF] px-2.5 py-0.5 rounded-md">
+                  Соціальна ініціатива
+                </span>
+                <span className="text-xs font-mono-math font-bold text-[#00BA7C] bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                  Безкоштовно
+                </span>
+              </div>
+              <h2 className="font-display font-black text-lg sm:text-xl text-[#0D1117]">
+                Безкоштовний доступ для прифронтових громад
+              </h2>
+              <p className="text-xs sm:text-sm text-[#5E687E] max-w-2xl leading-relaxed">
+                Якщо ви або ваші учні навчаєтеся чи викладаєте в умовах прифронтових територій — заповніть коротку форму, і ми відкриємо повний доступ до всієї бібліотеки.
+              </p>
+            </div>
+          </div>
+
+          <Link
+            href="/request-access"
+            className="w-full md:w-auto px-6 py-3.5 rounded-xl bg-[#0D1117] text-white hover:bg-[#1E56FF] font-display font-bold text-xs sm:text-sm transition-all inline-flex items-center justify-center gap-2 shrink-0 shadow-xs cursor-pointer"
+          >
+            <span>Подати заявку на доступ</span>
+            <ArrowRight className="w-4 h-4" />
+          </Link>
         </div>
       </section>
 
@@ -593,7 +635,7 @@ export default function HomePage({ grades = [], dbMaterials = [] }: { grades?: a
         </div>
       </section>
 
-      {/* ФІКСОВАНА ПЛАВАЮЧА КНОПКА ПІДТРИМКИ (ЯСКРАВА ТА ПОМІТНА) */}
+      {/* ФІКСОВАНА ПЛАВАЮЧА КНОПКА ПІДТРИМКИ */}
       <div className="fixed bottom-6 right-6 z-50">
         <button
           type="button"
@@ -607,7 +649,7 @@ export default function HomePage({ grades = [], dbMaterials = [] }: { grades?: a
         </button>
       </div>
 
-      {/* МОДАЛЬНЕ ВІКНО ПІДТРИМКИ / ЗВ'ЯЗКУ */}
+      {/* МОДАЛЬНЕ ВІКНО ПІДТРИМКИ */}
       {isSupportOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0D1117]/60 backdrop-blur-sm animate-in fade-in">
           <div className="relative w-full max-w-lg bg-white border border-[#E2E8F4] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 max-h-[90vh] overflow-y-auto">
@@ -631,7 +673,6 @@ export default function HomePage({ grades = [], dbMaterials = [] }: { grades?: a
               </p>
             </div>
 
-            {/* Швидкі посилання на месенджери */}
             <div className="p-4 rounded-2xl bg-[#F7F9FD] border border-[#E2E8F4] space-y-2">
               <p className="text-xs font-display font-bold text-[#0D1117]">💬 Написати в особисті:</p>
               <div className="flex flex-wrap gap-2 pt-1">
