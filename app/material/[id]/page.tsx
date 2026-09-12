@@ -233,7 +233,7 @@ function InlineMaterialViewer({
             className="p-1.5 hover:bg-white/20 rounded-xl transition-colors cursor-pointer"
             title={isFullscreen ? 'Згорнути' : 'На весь екран'}
           >
-            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4 text-[#38BDF8]" />}
           </button>
           <a
             href={fileUrl}
@@ -419,7 +419,7 @@ export default function MaterialDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [copiedContent, setCopiedContent] = useState(false);
   const [hasAccess, setHasAccess] = useState(false);
-  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [isStudentUser, setIsStudentUser] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -442,7 +442,6 @@ export default function MaterialDetailPage() {
         setMaterial(mat);
         setMaterialFiles(filesRes.data || []);
 
-        // Завантажуємо назви зв'язаних довідників (клас, тип тощо)
         const [gRes, tRes, sRes, topRes] = await Promise.all([
           mat.grade_id ? supabase.from('grades').select('name').eq('id', mat.grade_id).maybeSingle() : Promise.resolve({ data: null }),
           mat.material_type_id ? supabase.from('material_types').select('name, slug').eq('id', mat.material_type_id).maybeSingle() : Promise.resolve({ data: null }),
@@ -456,26 +455,53 @@ export default function MaterialDetailPage() {
         setSectionName(sRes.data?.name || null);
         setTopicName(topRes.data?.name || null);
 
-        // Перевірка авторизації та прав доступу
+        // 🌟 1. ПЕРЕВІРКА: ЧИ КОРИСТУВАЧ Є УЧНЕМ
+        let isStudent = false;
         let currentEmail = '';
+
         if (typeof window !== 'undefined') {
-          currentEmail = localStorage.getItem('volya_user_email') || '';
+          // Перевіряємо локальну сесію учня
+          const studentSessionRaw = localStorage.getItem('math_hub_student_session');
+          const hasStudentCookie = document.cookie.includes('student_auth=true');
+
+          if (studentSessionRaw || hasStudentCookie) {
+            isStudent = true;
+            setIsStudentUser(true);
+            // УЧНЯМ ВІДКРИТІ ВСІ PRO МАТЕРІАЛИ
+            setHasAccess(true);
+          }
+
+          if (!currentEmail) {
+            currentEmail = localStorage.getItem('volya_user_email') || '';
+          }
         }
 
+        // 🌟 2. ПЕРЕВІРКА АВТОРИЗАЦІЇ ВИКЛАДАЧА ЧЕРЕЗ SUPABASE
         const { data: { user } } = await supabase.auth.getUser();
         if (user?.email) {
           currentEmail = user.email;
+
+          // Якщо роль у профілі - student, надаємо повний доступ
+          const { data: profileData } = await supabase
+            .from('profiles')
+            .select('role')
+            .eq('id', user.id)
+            .maybeSingle();
+
+          if (profileData?.role === 'student') {
+            isStudent = true;
+            setIsStudentUser(true);
+            setHasAccess(true);
+          }
         }
 
-        if (currentEmail) {
-          setUserEmail(currentEmail);
+        // Якщо це не учень, виконуємо звичайну викладацьку перевірку Pro-підписки
+        if (!isStudent && currentEmail) {
           const cleanEmail = currentEmail.trim().toLowerCase();
 
-          // Головні адміністратори мають доступ до всього
           if (cleanEmail === 'didmytriuk@gmail.com' || cleanEmail === 'dasha.hfun@gmail.com') {
             setHasAccess(true);
           } else {
-            // Шукаємо підписку викладача в базі
             const { data: subData } = await supabase
               .from('user_subscriptions')
               .select('*')
@@ -485,12 +511,9 @@ export default function MaterialDetailPage() {
             if (subData && subData.is_active) {
               const expiresOk = !subData.expires_at || new Date(subData.expires_at) > new Date();
               if (expiresOk) {
-                // Якщо тариф "Весь каталог" — даємо доступ до всього
-                if (subData.tier === 'pro_all') {
+                if (subData.tier === 'pro_all' || subData.tier === 'all_access' || subData.tier === 'free_frontline') {
                   setHasAccess(true);
-                } 
-                // Якщо тариф "Один клас" — перевіряємо, чи збігається клас матеріалу з купленим класом підписки
-                else if (subData.tier === 'grade_pro') {
+                } else if (subData.tier === 'grade_pro' || subData.tier === 'single_grade') {
                   if (subData.grade_id && mat.grade_id && subData.grade_id === mat.grade_id) {
                     setHasAccess(true);
                   } else {
@@ -502,8 +525,8 @@ export default function MaterialDetailPage() {
           }
         }
 
-        // Якщо матеріал безкоштовний (не premium) — доступ є у всіх
-        if (!mat.is_premium && mat.access_tier !== 'grade_pro' && mat.access_tier !== 'pro_all') {
+        // Безкоштовні матеріали доступні всім
+        if (!mat.is_premium && mat.access_tier !== 'grade_pro' && mat.access_tier !== 'pro_all' && mat.is_pro !== true) {
           setHasAccess(true);
         }
 
@@ -580,8 +603,7 @@ export default function MaterialDetailPage() {
     );
   }
 
-  // Матеріал заблокований, якщо він преміальний/про, а у користувача немає точного доступу
-  const isPremiumMaterial = material.is_premium || material.access_tier === 'grade_pro' || material.access_tier === 'pro_all';
+  const isPremiumMaterial = material.is_premium || material.access_tier === 'grade_pro' || material.access_tier === 'pro_all' || material.is_pro === true;
   const isLocked = isPremiumMaterial && !hasAccess;
 
   const formattedDate = material.created_at
@@ -597,28 +619,25 @@ export default function MaterialDetailPage() {
   return (
     <div className="min-h-screen bg-volya-grid py-8 sm:py-12">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+        
         {/* Хлібні крихти */}
         <nav className="flex flex-wrap items-center gap-1.5 text-xs font-mono-math text-[#5E687E]">
-          <Link href="/catalog" className="hover:text-[#1E56FF] transition-colors">
-            Каталог
+          <Link 
+            href={isStudentUser ? "/student" : "/catalog"} 
+            className="hover:text-[#1E56FF] transition-colors"
+          >
+            {isStudentUser ? "Кабінет учня" : "Каталог"}
           </Link>
           <ChevronRight className="w-3.5 h-3.5 text-[#94A3B8]" />
 
           {gradeName && (
             <>
               <Link
-                href={`/catalog?grade=${material.grade_id}`}
+                href={isStudentUser ? "/student" : `/catalog?grade=${material.grade_id}`}
                 className="hover:text-[#1E56FF] transition-colors"
               >
                 {gradeName}
               </Link>
-              <ChevronRight className="w-3.5 h-3.5 text-[#94A3B8]" />
-            </>
-          )}
-
-          {sectionName && (
-            <>
-              <span className="text-[#0D1117] font-semibold">{sectionName}</span>
               <ChevronRight className="w-3.5 h-3.5 text-[#94A3B8]" />
             </>
           )}
@@ -643,7 +662,12 @@ export default function MaterialDetailPage() {
                 </span>
               )}
 
-              {isLocked ? (
+              {isStudentUser ? (
+                <span className="px-3 py-1 rounded-lg bg-[#F0FDF4] text-[#00BA7C] font-mono-math font-semibold text-xs flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Учнівський доступ відкрито
+                </span>
+              ) : isLocked ? (
                 <span className="px-3 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 font-mono-math font-semibold text-xs flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5" />
                   Pro підписка (потрібен цей клас)
@@ -785,10 +809,10 @@ export default function MaterialDetailPage() {
                 </p>
               </div>
               <Link
-                href="/catalog"
+                href={isStudentUser ? "/student" : "/catalog"}
                 className="font-display font-bold text-xs text-[#1E56FF] hover:underline"
               >
-                Усі матеріали →
+                {isStudentUser ? "Усі теми учня →" : "Усі матеріали →"}
               </Link>
             </div>
 
