@@ -2,14 +2,13 @@
 
 import Link from 'next/link';
 import Image from 'next/image';
-import { 
-  Sparkles, 
-  ArrowRight, 
-  LogOut, 
-  LayoutDashboard, 
-  BookOpen, 
-  Atom, 
-  GraduationCap 
+import {
+  ArrowRight,
+  LogOut,
+  LayoutDashboard,
+  BookOpen,
+  Atom,
+  GraduationCap,
 } from 'lucide-react';
 import { useAuth } from '@/lib/context/AuthContext';
 
@@ -39,7 +38,7 @@ export function Header() {
               VOLYA<span className="text-[#1E56FF]">.ACADEMY</span>
             </span>
             <span className="text-[10px] font-mono-math font-bold tracking-wider text-[#5E687E] uppercase block mt-0.5">
-              Математика та фізика
+              Фізика та математика
             </span>
           </div>
         </Link>
@@ -65,15 +64,6 @@ export function Header() {
             </span>
           </Link>
 
-          <Link
-            href="/pricing"
-            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-display font-bold text-[#0D1117] bg-[#EFF4FF] hover:bg-[#DCE7FF] border border-[#D5E2FF] px-3 py-1.5 rounded-full transition-all shadow-2xs"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[#1E56FF]" />
-            <span>Тарифи</span>
-            <span className="w-1.5 h-1.5 rounded-full bg-[#1E56FF]" />
-          </Link>
-
           {/* Стан авторизації */}
           {user ? (
             <div className="flex items-center gap-2 sm:gap-3">
@@ -86,9 +76,7 @@ export function Header() {
                     ? 'Адміністратор'
                     : isStudent
                     ? 'Учень'
-                    : (profile as any)?.is_pro
-                    ? 'PRO Доступ'
-                    : 'Free Акаунт'}
+                    : 'Відкритий доступ'}
                 </span>
               </div>
 
@@ -138,7 +126,7 @@ export function Header() {
               </Link>
 
               <Link
-                href="/login"
+                href="/admin/login"
                 className="font-display font-bold text-xs sm:text-sm px-3.5 py-2 rounded-xl bg-[#0D1117] text-white hover:bg-[#1E56FF] transition-all shadow-xs inline-flex items-center gap-1.5"
               >
                 <span>Вчительська</span>
